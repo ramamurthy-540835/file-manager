@@ -26,6 +26,7 @@ CHATS_PREFIX = "_chats/"
 USERS_BLOB = "_app/users.json"
 TOPICS_BLOB = "_app/topics.json"
 CATEGORIES = ["Prompt", "Code", "Instructions", "X Post", "Idea", "Other"]
+VISIBILITIES = ("public", "private")
 
 client = storage.Client()
 bucket = client.bucket(BUCKET_NAME)
@@ -233,6 +234,18 @@ PAGE = """
   .uname { font-weight:600; } .handle { color:#57606a; font-size:.85rem; }
   .badge { background:#ddf4ff; color:#0969da; border-radius:999px; padding:.1rem .6rem; font-size:.75rem; font-weight:600; }
   .badge.proj { background:#fbefff; color:#8250df; }
+  a.badge.proj:hover { text-decoration:none; filter:brightness(.95); }
+  .badge.priv { background:#fff1f0; color:#b1361e; }
+  .badge.arch { background:#eef1f4; color:#57606a; }
+  .note.masked { background:repeating-linear-gradient(135deg, #fff, #fff 10px, #fafbfc 10px, #fafbfc 20px); }
+  .masked-body { padding:.5rem .8rem; margin:.4rem 0 .2rem; background:#fff1f0; border:1px dashed #ffb3ab;
+                 border-radius:6px; color:#8b2f1e; font-size:.88rem; }
+  .editbox { display:none; margin-top:.6rem; padding:.6rem; background:#f6f8fa; border:1px solid #d0d7de; border-radius:8px; }
+  .editbox.open { display:block; }
+  .editbox textarea { min-height:70px; }
+  .editbox.reply-edit { margin:.4rem 0 .2rem 1rem; }
+  pre.reply-text { white-space:pre-wrap; word-break:break-word; margin:.2rem 0 0; font-size:.88rem;
+                   font-family:inherit; background:none; border:none; padding:0; }
   .attach { font-size:.85rem; background:#fff8c5; border:1px solid #d4a72c66; border-radius:6px;
             padding:.25rem .6rem; display:inline-block; margin-bottom:.4rem; }
   .reply { margin:.4rem 0 .2rem 2.4rem; padding:.45rem .6rem; background:#f6f8fa; border-left:3px solid #d0d7de;
@@ -280,18 +293,22 @@ PAGE = """
 
 <nav class="sidebar">
   <div class="brand">🚀 FutureGen <span>Studio</span></div>
-  <a class="navlink" id="nav-files" href="#files" onclick="showPane('files')">📁 Files <span class="count">{{ blobs|length }}</span></a>
-  <a class="navlink" id="nav-notes" href="#notes" onclick="showPane('notes'); filterTopic('')">📝 Notes <span class="count">{{ notes|length }}</span></a>
-  <a class="navlink" id="nav-chat" href="#chat" onclick="showPane('chat')">🤖 AI Chat</a>
+  <a class="navlink" id="nav-files" href="/#files" title="Shared files in the bucket">📁 Files <span class="count">{{ blobs|length }}</span></a>
+  <a class="navlink" id="nav-notes" href="/#notes" title="All active notes (clears any project filter)">📝 Notes <span class="count">{{ notes|length if not view and not topic_filter else '•' }}</span></a>
+  <a class="navlink" id="nav-chat" href="/#chat" title="Private Gemini chat">🤖 AI Chat</a>
   {% if me.role == 'admin' %}
-  <a class="navlink" id="nav-admin" href="#admin" onclick="showPane('admin')">👥 Admin</a>
+  <a class="navlink" id="nav-admin" href="/#admin" title="Manage members">👥 Admin</a>
   {% endif %}
+  <a class="navlink {% if view == 'archived' %}active{% endif %}" id="nav-archive"
+     href="{{ url_for('index', view='archived') }}#notes" title="View archived notes">🗃 Archived <span class="count">{{ archived_count }}</span></a>
 
   <div class="sect">Projects</div>
   {% for t in topics %}
   <div class="topicrow">
-    <a class="navlink topiclink" data-topic="{{ t.name }}" href="#notes"
-       onclick="showPane('notes'); filterTopic('{{ t.name }}')">📌 {{ t.name }}
+    <a class="navlink topiclink {% if topic_filter == t.name %}active{% endif %}"
+       data-topic="{{ t.name }}"
+       href="{{ url_for('index', topic=t.name) }}#notes"
+       title="Open the shareable link for project {{ t.name }}">📌 {{ t.name }}
        <span class="count">{{ topic_counts.get(t.name, 0) }}</span></a>
     {% if me.role == 'admin' %}
     <form method="post" action="{{ url_for('topic_delete', name=t.name) }}"
@@ -356,20 +373,33 @@ PAGE = """
 </div>
 
 <div id="pane-notes">
-  <h2 id="notes-title">📝 Notes</h2>
+  <h2 id="notes-title">
+    {% if view == 'archived' %}🗃 Archived
+    {% elif topic_filter %}📌 {{ topic_filter }}
+    {% else %}📝 Notes{% endif %}
+    {% if topic_filter or view == 'archived' %}
+      <a href="/#notes" class="muted" style="font-size:.8rem; margin-left:.5rem;" title="Clear filter and go back to all notes">← all notes</a>
+    {% endif %}
+  </h2>
   <div class="card">
     <form method="post" action="{{ url_for('note_create') }}">
       <textarea class="code" name="text" placeholder="Paste a prompt, instructions, code, or an X post draft…" required></textarea>
       <div class="formrow">
         <input type="text" name="title" placeholder="Optional title" maxlength="80">
-        <select name="category">
+        <select name="category" title="Note category">
           {% for c in categories %}<option>{{ c }}</option>{% endfor %}
         </select>
-        <select name="topic" id="topic-select">
+        <select name="topic" id="topic-select" title="Attach to a project (optional)">
           <option value="">📌 Project (optional)</option>
-          {% for t in topics %}<option value="{{ t.name }}">{{ t.name }}</option>{% endfor %}
+          {% for t in topics %}
+          <option value="{{ t.name }}" {% if topic_filter == t.name %}selected{% endif %}>{{ t.name }}</option>
+          {% endfor %}
         </select>
-        <select name="file">
+        <select name="visibility" title="Public: anyone signed in. Private: only you and admins.">
+          <option value="public">🌐 Public</option>
+          <option value="private">🔒 Private (you + admin)</option>
+        </select>
+        <select name="file" title="Attach a shared file (optional)">
           <option value="">📎 Attach a file (optional)</option>
           {% for b in blobs %}<option value="{{ b.name }}">{{ b.name }}</option>{% endfor %}
         </select>
@@ -386,57 +416,149 @@ PAGE = """
     </div>
     {% if notes %}
       {% for n in notes %}
-      <div class="note" data-cat="{{ n.category }}" data-topic="{{ n.topic }}">
+      <div class="note{% if n.hidden %} masked{% endif %}" data-cat="{{ n.category }}" data-topic="{{ n.topic }}">
         <div class="nhead">
-          <div class="avatar">{{ n.author_display[0]|upper }}</div>
+          <div class="avatar" title="@{{ n.author }}">{{ n.author_display[0]|upper }}</div>
           <div>
-            <span class="uname">{{ n.author_display }}</span>
-            <span class="handle">@{{ n.author }} · {{ n.created_h }}</span>
+            <span class="uname" title="Posted by @{{ n.author }}">{{ n.author_display }}</span>
+            <span class="handle" title="Posted {{ n.created_h }}">@{{ n.author }} · {{ n.created_h }}</span>
+            {% if n.edited %}<span class="handle" title="Last edited {{ n.edited_h }}"> · edited</span>{% endif %}
           </div>
-          <span class="badge">{{ n.category }}</span>
-          {% if n.topic %}<span class="badge proj">📌 {{ n.topic }}</span>{% endif %}
-        </div>
-        {% if n.title %}<div style="margin-top:.3rem;"><strong>{{ n.title }}</strong></div>{% endif %}
-        <pre class="note-text" id="txt-{{ n.id }}">{{ n.text }}</pre>
-        {% if n.file %}
-        <div class="attach">📎 <a href="{{ url_for('view', name=n.file) }}" target="_blank">{{ n.file }}</a>
-          · <a href="{{ url_for('download', name=n.file) }}">download</a></div>
-        {% endif %}
-        <div class="actions">
-          <form method="post" action="{{ url_for('note_like', note_id=n.id) }}">
-            <button class="likebtn {% if me.name in n.liked_by %}liked{% endif %}" type="submit"
-                    title="{{ n.liked_by|join(', ') }}">❤️ {{ n.liked_by|length }}</button>
-          </form>
-          <button class="btn btn-sm btn-ghost" type="button" onclick="toggleReply('{{ n.id }}')">💬 {{ n.replies|length }}</button>
-          <button class="btn btn-sm btn-ghost" type="button" onclick="copyNote('{{ n.id }}', this)">📋 Copy</button>
-          {% if me.role == 'admin' or me.name == n.author %}
-          <form method="post" action="{{ url_for('note_delete', note_id=n.id) }}"
-                onsubmit="return confirm('Delete this note?')">
-            <button class="btn btn-sm btn-del" type="submit">Delete</button>
-          </form>
+          <span class="badge" title="Category">{{ n.category }}</span>
+          {% if n.topic %}
+          <a class="badge proj" href="{{ url_for('index', topic=n.topic) }}#notes"
+             title="Open shareable link for project {{ n.topic }}">📌 {{ n.topic }}</a>
           {% endif %}
+          {% if n.visibility == 'private' %}
+          <span class="badge priv" title="Private — only the author ({{ n.author_display }}) and admins can read this">🔒 Private</span>
+          {% endif %}
+          {% if n.archived %}<span class="badge arch" title="Archived — hidden from the main feed">🗃 Archived</span>{% endif %}
         </div>
-        {% for r in n.replies %}
-        <div class="reply"><strong>{{ r.author_display }}</strong> <span class="muted">@{{ r.author }} · {{ r.created_h }}</span>
-{{ r.text }}{% if r.file %}
-<span class="attach">📎 <a href="{{ url_for('view', name=r.file) }}" target="_blank">{{ r.file }}</a> · <a href="{{ url_for('download', name=r.file) }}">download</a></span>{% endif %}</div>
-        {% endfor %}
-        <div class="replybox" id="rb-{{ n.id }}">
-          <form method="post" action="{{ url_for('note_reply', note_id=n.id) }}">
-            <textarea name="text" placeholder="Write a reply…" required></textarea>
-            <div class="formrow">
-              <select name="file">
-                <option value="">📎 Attach a file (optional)</option>
-                {% for b in blobs %}<option value="{{ b.name }}">{{ b.name }}</option>{% endfor %}
-              </select>
-              <button class="btn btn-sm" type="submit">Reply</button>
+
+        {% if n.hidden %}
+        <div class="masked-body" title="Private note — only the author and admins can view the content">
+          🔒 This note is private. Only <strong>{{ n.author_display }}</strong> and admins can read it.
+        </div>
+        {% else %}
+          {% if n.title %}<div style="margin-top:.3rem;"><strong>{{ n.title }}</strong></div>{% endif %}
+          <pre class="note-text" id="txt-{{ n.id }}">{{ n.text }}</pre>
+          {% if n.file %}
+          <div class="attach">📎 <a href="{{ url_for('view', name=n.file) }}" target="_blank" title="View {{ n.file }} in a new tab">{{ n.file }}</a>
+            · <a href="{{ url_for('download', name=n.file) }}" title="Download {{ n.file }}">download</a></div>
+          {% endif %}
+          <div class="actions">
+            <form method="post" action="{{ url_for('note_like', note_id=n.id) }}">
+              <button class="likebtn {% if me.name in n.liked_by %}liked{% endif %}" type="submit"
+                      title="{% if n.liked_by %}Liked by: {{ n.liked_by|join(', ') }}{% else %}Be the first to like this{% endif %}">❤️ {{ n.liked_by|length }}</button>
+            </form>
+            <button class="btn btn-sm btn-ghost" type="button"
+                    title="Reply to this note"
+                    onclick="toggleReply('{{ n.id }}')">💬 {{ n.replies|length }}</button>
+            <button class="btn btn-sm btn-ghost" type="button"
+                    title="Copy the note text to your clipboard"
+                    onclick="copyNote('{{ n.id }}', this)">📋 Copy</button>
+            {% if n.can_edit %}
+            <button class="btn btn-sm btn-ghost" type="button"
+                    title="Edit this note (author or admin only)"
+                    onclick="toggleEdit('{{ n.id }}')">✏️ Edit</button>
+            {% if n.archived %}
+            <form method="post" action="{{ url_for('note_unarchive', note_id=n.id) }}">
+              <button class="btn btn-sm btn-ghost" type="submit" title="Restore this note to the main feed">📤 Unarchive</button>
+            </form>
+            {% else %}
+            <form method="post" action="{{ url_for('note_archive', note_id=n.id) }}"
+                  onsubmit="return confirm('Archive this note? It will be hidden from the main feed.')">
+              <button class="btn btn-sm btn-ghost" type="submit" title="Hide this note from the main feed (keeps it viewable in the archive)">🗃 Archive</button>
+            </form>
+            {% endif %}
+            <form method="post" action="{{ url_for('note_delete', note_id=n.id) }}"
+                  onsubmit="return confirm('Delete this note?')">
+              <button class="btn btn-sm btn-del" type="submit" title="Permanently delete this note">Delete</button>
+            </form>
+            {% endif %}
+          </div>
+
+          {% if n.can_edit %}
+          <div class="editbox" id="ed-{{ n.id }}">
+            <form method="post" action="{{ url_for('note_edit', note_id=n.id) }}">
+              <input type="text" name="title" value="{{ n.title or '' }}" placeholder="Title" maxlength="80" style="width:100%; margin-bottom:.4rem;">
+              <textarea class="code" name="text" required>{{ n.text }}</textarea>
+              <div class="formrow">
+                <select name="category" title="Category">
+                  {% for c in categories %}<option {% if c == n.category %}selected{% endif %}>{{ c }}</option>{% endfor %}
+                </select>
+                <select name="topic" title="Project">
+                  <option value="">📌 Project (optional)</option>
+                  {% for t in topics %}<option value="{{ t.name }}" {% if t.name == n.topic %}selected{% endif %}>{{ t.name }}</option>{% endfor %}
+                </select>
+                <select name="visibility" title="Public or private">
+                  <option value="public" {% if n.visibility == 'public' %}selected{% endif %}>🌐 Public</option>
+                  <option value="private" {% if n.visibility == 'private' %}selected{% endif %}>🔒 Private</option>
+                </select>
+                <select name="file" title="Attach a file">
+                  <option value="">📎 No attachment</option>
+                  {% for b in blobs %}<option value="{{ b.name }}" {% if b.name == n.file %}selected{% endif %}>{{ b.name }}</option>{% endfor %}
+                </select>
+                <button class="btn btn-sm" type="submit">Save</button>
+                <button class="btn btn-sm btn-ghost" type="button" onclick="toggleEdit('{{ n.id }}')">Cancel</button>
+              </div>
+            </form>
+          </div>
+          {% endif %}
+
+          {% for r in n.replies %}
+          <div class="reply">
+            <strong title="@{{ r.author }}">{{ r.author_display }}</strong>
+            <span class="muted" title="Replied {{ r.created_h }}">@{{ r.author }} · {{ r.created_h }}</span>
+            {% if r.edited %}<span class="muted" title="Edited {{ r.edited_h }}"> · edited</span>{% endif %}
+            {% if r.can_edit %}
+            <button class="btn btn-sm btn-ghost" type="button"
+                    style="float:right; padding:0 .4rem; font-size:.72rem;"
+                    title="Edit this reply (author or admin only)"
+                    onclick="toggleReplyEdit('{{ n.id }}', {{ r.idx }})">✏️</button>
+            {% endif %}
+<pre class="reply-text" id="rtxt-{{ n.id }}-{{ r.idx }}">{{ r.text }}</pre>{% if r.file %}
+            <span class="attach">📎 <a href="{{ url_for('view', name=r.file) }}" target="_blank" title="View {{ r.file }}">{{ r.file }}</a> · <a href="{{ url_for('download', name=r.file) }}" title="Download {{ r.file }}">download</a></span>
+            {% endif %}
+            {% if r.can_edit %}
+            <div class="editbox reply-edit" id="red-{{ n.id }}-{{ r.idx }}">
+              <form method="post" action="{{ url_for('reply_edit', note_id=n.id, reply_idx=r.idx) }}">
+                <textarea name="text" required>{{ r.text }}</textarea>
+                <div class="formrow">
+                  <select name="file" title="Attach a file">
+                    <option value="">📎 No attachment</option>
+                    {% for b in blobs %}<option value="{{ b.name }}" {% if b.name == r.file %}selected{% endif %}>{{ b.name }}</option>{% endfor %}
+                  </select>
+                  <button class="btn btn-sm" type="submit">Save reply</button>
+                  <button class="btn btn-sm btn-ghost" type="button" onclick="toggleReplyEdit('{{ n.id }}', {{ r.idx }})">Cancel</button>
+                </div>
+              </form>
             </div>
-          </form>
-        </div>
+            {% endif %}
+          </div>
+          {% endfor %}
+          <div class="replybox" id="rb-{{ n.id }}">
+            <form method="post" action="{{ url_for('note_reply', note_id=n.id) }}">
+              <textarea name="text" placeholder="Write a reply…" required></textarea>
+              <div class="formrow">
+                <select name="file" title="Attach a shared file (optional)">
+                  <option value="">📎 Attach a file (optional)</option>
+                  {% for b in blobs %}<option value="{{ b.name }}">{{ b.name }}</option>{% endfor %}
+                </select>
+                <button class="btn btn-sm" type="submit">Reply</button>
+              </div>
+            </form>
+          </div>
+        {% endif %}
       </div>
       {% endfor %}
     {% else %}
-    <p class="muted">No notes yet — save your first prompt or snippet above.</p>
+    <p class="muted">
+      {% if view == 'archived' %}🗃 No archived notes.
+      {% elif topic_filter %}No notes in project 📌 {{ topic_filter }} yet.
+      {% else %}No notes yet — save your first prompt or snippet above.
+      {% endif %}
+    </p>
     {% endif %}
   </div>
 </div>
@@ -544,13 +666,26 @@ function filterCat(cat, chip) {
   applyFilters();
 }
 function toggleReply(id) { document.getElementById('rb-' + id).classList.toggle('open'); }
+function toggleEdit(id) {
+  const box = document.getElementById('ed-' + id);
+  if (box) box.classList.toggle('open');
+}
+function toggleReplyEdit(nid, ridx) {
+  const box = document.getElementById('red-' + nid + '-' + ridx);
+  if (box) box.classList.toggle('open');
+}
 function copyNote(id, btn) {
   navigator.clipboard.writeText(document.getElementById('txt-' + id).textContent).then(() => {
     btn.textContent = '✅ Copied'; setTimeout(() => btn.textContent = '📋 Copy', 1500);
   });
 }
 const h = location.hash.slice(1);
-showPane(panes.includes(h) ? h : 'files');
+const qs = new URLSearchParams(location.search);
+if (qs.get('topic') || qs.get('view') === 'archived') {
+  showPane('notes');
+} else {
+  showPane(panes.includes(h) ? h : 'files');
+}
 </script>
 </body>
 </html>
@@ -586,11 +721,20 @@ def load_notes(users):
             n["topic"] = n.get("topic", "")
             n["liked_by"] = n.get("liked_by", [])
             n["file"] = n.get("file", "")
-            for r in n.get("replies", []):
+            n["visibility"] = n.get("visibility", "public")
+            if n["visibility"] not in VISIBILITIES:
+                n["visibility"] = "public"
+            n["archived"] = bool(n.get("archived", False))
+            n["edited"] = n.get("edited") or 0
+            n["edited_h"] = fmt_ts(n["edited"]) if n["edited"] else ""
+            for idx, r in enumerate(n.get("replies", [])):
+                r["idx"] = idx
                 r["created_h"] = fmt_ts(r.get("created", 0))
                 r["author"] = r.get("author", "admin")
                 r["author_display"] = display_of(users, r["author"])
                 r["file"] = r.get("file", "")
+                r["edited"] = r.get("edited") or 0
+                r["edited_h"] = fmt_ts(r["edited"]) if r["edited"] else ""
             notes.append(n)
         except Exception:
             continue
@@ -767,14 +911,39 @@ def chat_clear():
 def index():
     me = current_user()
     users = load_users()
-    notes = load_notes(users)
+    all_notes = load_notes(users)
     topic_counts = {}
-    for n in notes:
+    archived_count = 0
+    for n in all_notes:
+        if n["archived"]:
+            archived_count += 1
+            continue
         if n["topic"]:
             topic_counts[n["topic"]] = topic_counts.get(n["topic"], 0) + 1
+
+    view = request.args.get("view", "")
+    topic_filter = (request.args.get("topic") or "").strip()
+
+    if view == "archived":
+        notes = [n for n in all_notes if n["archived"]]
+    else:
+        notes = [n for n in all_notes if not n["archived"]]
+    if topic_filter:
+        notes = [n for n in notes if n["topic"] == topic_filter]
+
+    for n in notes:
+        owner_or_admin = (me["name"] == n["author"] or me["role"] == "admin")
+        n["can_edit"] = owner_or_admin
+        n["hidden"] = (n["visibility"] == "private" and not owner_or_admin)
+        for r in n.get("replies", []):
+            r["can_edit"] = (me["role"] == "admin" or r["author"] == me["name"])
+
     return render_template_string(
         PAGE, me=me, blobs=list_files(), notes=notes,
-        categories=CATEGORIES, topics=load_topics(), topic_counts=topic_counts,
+        categories=CATEGORIES, visibilities=VISIBILITIES,
+        topics=load_topics(), topic_counts=topic_counts,
+        archived_count=archived_count,
+        view=view, topic_filter=topic_filter,
         chat=load_chat(me["name"]),
         users=users if me["role"] == "admin" else {})
 
@@ -794,15 +963,119 @@ def note_create():
     attached = (request.form.get("file") or "").strip()
     if attached and not bucket.blob(attached).exists():
         attached = ""
+    visibility = request.form.get("visibility") or "public"
+    if visibility not in VISIBILITIES:
+        visibility = "public"
     if text:
         note_id = f"{int(time.time() * 1000):x}-{uuid.uuid4().hex[:8]}"
         save_json(bucket.blob(f"{NOTES_PREFIX}{note_id}.json"), {
             "title": title, "text": text[:20000], "created": time.time(),
             "author": me["name"], "category": category, "topic": topic,
             "file": attached, "liked_by": [], "replies": [],
+            "visibility": visibility, "archived": False, "edited": 0,
         })
         flash("Note posted.")
     return redirect(url_for("index") + "#notes")
+
+
+@app.route("/notes/<note_id>/edit", methods=["POST"])
+@login_required
+def note_edit(note_id):
+    me = current_user()
+    blob = note_blob(note_id)
+    if not blob or not blob.exists():
+        flash("Note not found.")
+        return redirect(url_for("index") + "#notes")
+    data = json.loads(blob.download_as_bytes())
+    if me["role"] != "admin" and data.get("author") != me["name"]:
+        flash("You can only edit your own notes.")
+        return redirect(url_for("index") + "#notes")
+    text = (request.form.get("text") or "").strip()
+    if not text:
+        flash("Note text can't be empty.")
+        return redirect(url_for("index") + "#notes")
+    title = (request.form.get("title") or "").strip()[:80]
+    category = request.form.get("category") or data.get("category", "Other")
+    if category not in CATEGORIES:
+        category = "Other"
+    topic = (request.form.get("topic") or "").strip()
+    if topic and not any(t["name"] == topic for t in load_topics()):
+        topic = ""
+    attached = (request.form.get("file") or "").strip()
+    if attached and not bucket.blob(attached).exists():
+        attached = ""
+    visibility = request.form.get("visibility") or data.get("visibility", "public")
+    if visibility not in VISIBILITIES:
+        visibility = "public"
+    data.update({
+        "title": title, "text": text[:20000], "category": category,
+        "topic": topic, "file": attached, "visibility": visibility,
+        "edited": time.time(),
+    })
+    save_json(blob, data)
+    flash("Note updated.")
+    return redirect(url_for("index") + "#notes")
+
+
+@app.route("/notes/<note_id>/reply/<int:reply_idx>/edit", methods=["POST"])
+@login_required
+def reply_edit(note_id, reply_idx):
+    me = current_user()
+    blob = note_blob(note_id)
+    if not blob or not blob.exists():
+        flash("Note not found.")
+        return redirect(url_for("index") + "#notes")
+    data = json.loads(blob.download_as_bytes())
+    replies = data.get("replies", [])
+    if reply_idx < 0 or reply_idx >= len(replies):
+        flash("Reply not found.")
+        return redirect(url_for("index") + "#notes")
+    r = replies[reply_idx]
+    if me["role"] != "admin" and r.get("author") != me["name"]:
+        flash("You can only edit your own replies.")
+        return redirect(url_for("index") + "#notes")
+    text = (request.form.get("text") or "").strip()
+    if not text:
+        flash("Reply text can't be empty.")
+        return redirect(url_for("index") + "#notes")
+    attached = (request.form.get("file") or "").strip()
+    if attached and not bucket.blob(attached).exists():
+        attached = ""
+    r["text"] = text[:5000]
+    r["file"] = attached
+    r["edited"] = time.time()
+    save_json(blob, data)
+    flash("Reply updated.")
+    return redirect(url_for("index") + "#notes")
+
+
+@app.route("/notes/<note_id>/archive", methods=["POST"])
+@login_required
+def note_archive(note_id):
+    return _set_archived(note_id, True, "Note archived.")
+
+
+@app.route("/notes/<note_id>/unarchive", methods=["POST"])
+@login_required
+def note_unarchive(note_id):
+    return _set_archived(note_id, False, "Note restored.")
+
+
+def _set_archived(note_id, archived, msg):
+    me = current_user()
+    blob = note_blob(note_id)
+    if not blob or not blob.exists():
+        flash("Note not found.")
+        return redirect(url_for("index") + "#notes")
+    data = json.loads(blob.download_as_bytes())
+    if me["role"] != "admin" and data.get("author") != me["name"]:
+        flash("You can only archive your own notes.")
+        return redirect(url_for("index") + "#notes")
+    data["archived"] = archived
+    save_json(blob, data)
+    flash(msg)
+    dest = "#notes" if not archived else "?view=archived"
+    return redirect(url_for("index") + dest)
 
 
 @app.route("/notes/<note_id>/like", methods=["POST"])
